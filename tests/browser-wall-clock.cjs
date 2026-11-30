@@ -60,6 +60,21 @@ async function waitForResult(snapshot, expected, budget=55000, now=()=>performan
   throw Error('Browser fixture timed out: '+JSON.stringify({title:last.title,result:last.result}));
 }
 
+async function trustedGesture(call,sessionId,request,last) {
+  assert.equal(request.id,last+1);
+  const points=request.points;
+  assert.ok(Array.isArray(points)&&points.length>=2&&points.length<=8);
+  for(const point of points) {
+    assert.ok(Array.isArray(point)&&point.length===2&&point.every(Number.isInteger));
+    assert.ok(point[0]>=0&&point[0]<1440&&point[1]>=0&&point[1]<1050);
+  }
+  const send=(type,[x,y],args={})=>call('Input.dispatchMouseEvent',{type,x,y,...args},sessionId);
+  await send('mouseMoved',points[0]);
+  await send('mousePressed',points[0],{button:'left',buttons:1,clickCount:1});
+  for(const point of points.slice(1))await send('mouseMoved',point,{button:'left',buttons:1});
+  await send('mouseReleased',points.at(-1),{button:'left',buttons:0,clickCount:1});
+  return request.id;
+}
 async function run(value,profile) {
   const expected=checkedUrl(value);
   assert.ok(profile);
@@ -80,13 +95,21 @@ async function run(value,profile) {
     console.error('Chrome debugging pipe ready after '+Math.round(performance.now()-started)+' ms');
     const {targetId}=await call('Target.createTarget',{url:'about:blank'});
     const {sessionId}=await call('Target.attachToTarget',{targetId,flatten:true});
+    const gestures=new URL(expected).pathname==='/tests/coverage-targeted.html';
+    let lastGesture=0;
+    if(gestures)await call('Emulation.setDeviceMetricsOverride',{width:1440,height:1050,deviceScaleFactor:1,mobile:false},sessionId);
     const nav=await call('Page.navigate',{url:expected},sessionId);
     assert.ok(!nav.errorText,nav.errorText);
     const html=await waitForResult(async()=>{
-      const expression="({href:location.href,title:document.title,result:document.getElementById('result')?.textContent,html:/^(PASS|FAIL)$/.test(document.title)?document.documentElement.outerHTML:null})";
+      const expression="({href:location.href,title:document.title,result:document.getElementById('result')?.textContent,gesture:window.__patinaGesture,html:/^(PASS|FAIL)$/.test(document.title)?document.documentElement.outerHTML:null})";
       const result=await call('Runtime.evaluate',{expression,returnByValue:true},sessionId);
       if(result.exceptionDetails)throw Error('Could not read the test fixture document');
-      return result.result?.value;
+      const value=result.result?.value;
+      if(gestures&&value?.href===expected&&value.gesture&&value.gesture.id!==lastGesture) {
+        lastGesture=await trustedGesture(call,sessionId,value.gesture,lastGesture);
+        await call('Runtime.evaluate',{expression:'window.__patinaGestureDone='+lastGesture},sessionId);
+      }
+      return value;
     },expected,Math.max(0,Math.min(55000,62000-(performance.now()-started))));
     process.stdout.write(html+'\n');
   }finally{
@@ -109,6 +132,11 @@ async function selfTest(){
   assert.equal(await waitForResult(snap,good,500,()=>clock,ticker),'<title>PASS</title>');
   assert.equal(await waitForResult(()=>({href:good,title:'FAIL',html:'<title>FAIL</title>'}),good,500,()=>clock,ticker),'<title>FAIL</title>');
   await assert.rejects(waitForResult(()=>({href:good,title:'Running',result:'Still working'}),good,300,()=>clock,ticker),/Still working/);
+  const sent=[];
+  const mock=async (...x)=>sent.push(x);
+  assert.equal(await trustedGesture(mock,'synthetic',{id:1,points:[[100,100],[120,120],[150,140]]},0),1);
+  assert.deepEqual(sent.map(x=>x[1].type),['mouseMoved','mousePressed','mouseMoved','mouseMoved','mouseReleased']);
+  await assert.rejects(()=>trustedGesture(mock,'synthetic',{id:2,points:[[100,100],[1440,100]]},1));
   const inbound=new PassThrough(),outbound=new PassThrough();
   const call=pipe(inbound,outbound);
   outbound.once('data',buf=>{

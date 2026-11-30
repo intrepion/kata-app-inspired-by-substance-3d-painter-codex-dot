@@ -10,7 +10,7 @@ const {createCoverageMap} = require('istanbul-lib-coverage');
 const roots = ['src/app.ts','src/model.ts','server.mjs','scripts/build.mjs'];
 const input = ['package.json','index.html','styles.css','favicon.svg','app.json','LICENSE','tests/model.test.mjs'];
 const variable = '__patinaAuthoredCoverage__';
-const checkRows = ['hidden layer blocks paint','layer order changes and restores','blank study confirms and replaces','dirty replacement cancellation preserves project','keyboard tool shortcuts select actual tools','brush controls and grain change raster','eraser changes selected paint without flattening','reset view restores default yaw','roughness and metallic controls update','roughness and metallic PNGs decode to selected values',"layer controls honor both limits and preserve the restored layer count","focused controls keep shortcuts from switching the current tool","Save shortcut exports the current editable project","declining a project import keeps the current project","wrong-sized project image is rejected without replacing the project",'reload restores saved materials and blank study'];
+const checkRows = ['hidden layer blocks paint','layer order changes and restores','blank study confirms and replaces','dirty replacement cancellation preserves project','keyboard tool shortcuts select actual tools','brush controls and grain change raster','eraser changes selected paint without flattening','reset view restores default yaw','roughness and metallic controls update','roughness and metallic PNGs decode to selected values',"layer controls honor both limits and preserve the restored layer count","focused controls keep shortcuts from switching the current tool","Save shortcut exports the current editable project","declining a project import keeps the current project","wrong-sized project image is rejected without replacing the project","real UV pointer stroke paints and erases","real sphere pointer stroke resumes after leaving its surface","orbit drag updates yaw while UV drag in orbit mode does not paint","sphere keyboard stamp exits orbit and paints","UV keyboard moves in both axes",'reload restores saved materials and blank study'];
 const legacyRows=["Study renders with three texture layers","Keyboard painting changes texture","Undo restores raster pixels","Redo restores raster pixels","Add layer creates fourth layer","Opacity updates selected layer","Remove layer retains three layers","Metal preset sets material properties","Keyboard orbit changes preview","Keyboard orbit autosaves view","Project export embeds raster layers","Project import restores editable state","PNG map export produces image blob","Invalid import keeps current project","Rename updates the editable layer","Autosave restores the imported project and renamed layer after reload"];
 const [mode, first, second, third, fourth] = process.argv.slice(2);
 const planned = 'df1870850f50ca72065afff31bb7761f029754cb';
@@ -45,6 +45,8 @@ function stage(repo,out){
     const code=i.instrumentSync(src,name);maps[name]=exact(i.lastFileCoverage());
     put(out,target,typed?transpile(code,name):code);
   }
+  const moreModel=read(path.join(__dirname,'model-boundaries.mjs'));
+  put(out,'tests/model.test.mjs',read(path.join(repo,'tests/model.test.mjs'))+'\n'+moreModel);
   put(out,'tests/coverage-targeted.html',fs.readFileSync(path.join(__dirname,'targeted.html')));
   const regression=read(path.join(repo,'tests/browser.html'));
   put(out,'tests/coverage-regression.html',addCoverageCapture(regression));
