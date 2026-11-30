@@ -1,0 +1,27 @@
+name: Patina Lab authored coverage
+on:
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: patina-lab-coverage-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  report:
+    name: Report authored application coverage
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@v4.4.0
+        with:
+          node-version: '22'
+      - name: Install locked tools
+        working-directory: coverage-tools
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Report model, server, build, and browser coverage
+        shell: bash
+        run: bash coverage-tools/hosted.sh
