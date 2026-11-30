@@ -1,0 +1,81 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>RUNNING</title>
+<pre id="result">Running.</pre><pre id="coverage-checks" hidden></pre><pre id="coverage-data" hidden></pre>
+<script>localStorage.removeItem('kata-patina-v1-qa');</script>
+<iframe id="app" title="Patina Lab" width="1240" height="850"></iframe>
+<script type="module">
+const frame=document.getElementById('app');
+const rows=[];
+const encode=x=>{const bytes=new TextEncoder().encode(JSON.stringify(x));let raw='';for(let i=0;i<bytes.length;i+=4096)raw+=String.fromCharCode(...bytes.subarray(i,i+4096));return btoa(raw);};
+const check=(label,value)=>{if(!value)throw Error(label);rows.push(label);};
+async function wait(predicate,label){
+  const end=performance.now()+5000;
+  while(!predicate()){
+    if(performance.now()>=end)throw Error(label);
+    await new Promise(resolve=>setTimeout(resolve,25));
+  }
+}
+try{
+  await new Promise(resolve=>{frame.onload=resolve;frame.src='../?qa=1';});
+  const w=frame.contentWindow,d=w.document,$=id=>d.getElementById(id);
+  const cut=()=> $('uv').toDataURL();
+  const click=id=>$(id).click();
+  const select=s=>d.querySelector(s);
+  const event=(node,type)=>node.dispatchEvent(new w.Event(type,{bubbles:true}));
+  const change=(id,value,type='input')=>{$(id).value=value;event($(id),type);};
+  const key=(target,k,code=k,options={})=>target.dispatchEvent(new w.KeyboardEvent('keydown',{key:k,code,bubbles:true,...options}));
+  const coords=()=>d.querySelector('.layer.selected input');
+  const order=()=>Array.from(d.querySelectorAll('.layer .label'),x=>x.textContent).join('|');
+  const saved=()=>JSON.parse(w.localStorage.getItem('kata-patina-v1-qa'));
+  await wait(()=>d.querySelectorAll('.layer').length===3,'startup');
+  coords().click();const hidden=cut();key($('uv'),' ','Space');
+  check('hidden layer blocks paint',cut()===hidden&&$('status').textContent.includes('Selected layer is hidden'));
+  coords().click();
+  const initial=order();click('down');const changed=order();click('up');
+  check('layer order changes and restores',changed!==initial&&order()===initial);
+  w.confirm=()=>true;click('new');
+  check('blank study confirms and replaces',$('material-name').textContent==='Untitled surface');
+  w.confirm=()=>false;click('sample');
+  check('dirty replacement cancellation preserves project',$('material-name').textContent==='Untitled surface'&&saved().name==='Untitled surface');
+  $('uv').focus();key($('uv'),'o');const orbit=select('[data-tool="orbit"]').getAttribute('aria-pressed');
+  key($('uv'),'b');check('keyboard tool shortcuts select actual tools',orbit==='true'&&select('[data-tool="brush"]').getAttribute('aria-pressed')==='true');
+  change('size','24');change('flow','100');change('brush-tip','grain','change');
+  change('color','#3842b0');key($('uv'),'ArrowLeft','ArrowLeft',{shiftKey:true});
+  const before=cut();key($('uv'),' ','Space');const after=cut();
+  check('brush controls and grain change raster',before!==after&&$('size-value').textContent==='24 px'&&$('flow-value').textContent==='100%');
+  key($('uv'),'e');key($('uv'),' ','Space');
+  check('eraser changes selected paint without flattening',cut()!==after&&d.querySelectorAll('.layer').length===3);
+  key($('stage'),'ArrowRight');const moved=saved().yaw;click('reset-view');
+  check('reset view restores default yaw',Math.abs(moved-.5)<1e-8&&saved().yaw===.4);
+  change('roughness','37');event($('roughness'),'change');
+  change('metallic','68');event($('metallic'),'change');
+  check('roughness and metallic controls update',saved().roughness===.37&&saved().metallic===.68);
+  let blob;const create=w.URL.createObjectURL.bind(w.URL);
+  w.URL.createObjectURL=b=>{blob=b;return create(b);};w.HTMLAnchorElement.prototype.click=function(){};
+  async function sampleMap(name,gray){
+    blob=null;change('map',name,'change');click('export');await wait(()=>blob,'export '+name);
+    if(blob.type!=='image/png')return false;
+    const bitmap=await w.createImageBitmap(blob);
+    try{
+      const c=d.createElement('canvas');c.width=c.height=512;
+      const ctx=c.getContext('2d');ctx.drawImage(bitmap,0,0);
+      const px=Array.from(ctx.getImageData(111,117,1,1).data);
+      return bitmap.width===512&&bitmap.height===512&&px.join()=== [gray,gray,gray,255].join();
+    }finally{bitmap.close();}
+  }
+  check('roughness and metallic PNGs decode to selected values',await sampleMap('roughness',94)&&await sampleMap('metallic',173));
+  const realms=[structuredClone(w.__patinaAuthoredCoverage__)];
+  await new Promise(resolve=>{frame.onload=resolve;frame.src='../?qa=1&coverage-reload=1';});
+  const next=frame.contentDocument;
+  await wait(()=>next.querySelectorAll('.layer').length===3,'reload initialized');
+  check('reload restores saved materials and blank study',next.getElementById('material-name').textContent==='Untitled surface'
+    &&next.getElementById('roughness').value==='37'&&next.getElementById('metallic').value==='68');
+  realms.push(structuredClone(frame.contentWindow.__patinaAuthoredCoverage__));
+  document.getElementById('coverage-checks').textContent=encode(rows);
+  document.getElementById('coverage-data').textContent=encode(realms);
+  document.getElementById('result').textContent=rows.map(x=>'PASS '+x).join('\n');
+  document.title='PASS';
+}catch(e){
+  document.getElementById('result').textContent=[...rows,'FAIL '+e.message].join('\n');
+  document.title='FAIL';
+}
+</script></html>
