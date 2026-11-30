@@ -35,11 +35,11 @@ function pipe(read, write) {
   read.on('end',()=>end(Error('Chrome debugging pipe closed')));
   read.on('error',end);
   write.on('error',end);
-  return function call(method,params={},sessionId){
+  return function call(method,params={},sessionId,timeout=5000){
     if(closed)return Promise.reject(closed);
     return new Promise((resolve,reject)=>{
       const id=++ids;
-      const timer=setTimeout(()=>{pending.delete(id);reject(Error(method+' did not reply'));},5000);
+      const timer=setTimeout(()=>{pending.delete(id);reject(Error(method+' did not reply'));},timeout);
       pending.set(id,{timer,resolve,reject});
       write.write(JSON.stringify({id,method,params,sessionId})+'\0');
     });
@@ -63,6 +63,8 @@ async function waitForResult(snapshot, expected, budget=55000, now=()=>performan
 async function run(value,profile) {
   const expected=checkedUrl(value);
   assert.ok(profile);
+  const started=performance.now();
+  console.error('Starting Chrome for '+new URL(expected).pathname);
   const chrome=spawn('google-chrome',[
     '--headless','--no-sandbox','--disable-gpu','--disable-dev-shm-usage',
     '--disable-background-networking','--no-first-run','--remote-debugging-pipe',
@@ -73,6 +75,9 @@ async function run(value,profile) {
   const reaped=new Promise(resolve=>chrome.once('close',resolve));
   try{
     await spawned;
+    const version=await call('Browser.getVersion',{},undefined,15000);
+    assert.match(version?.product??'',/Chrome\//,'Chrome debugging pipe readiness');
+    console.error('Chrome debugging pipe ready after '+Math.round(performance.now()-started)+' ms');
     const {targetId}=await call('Target.createTarget',{url:'about:blank'});
     const {sessionId}=await call('Target.attachToTarget',{targetId,flatten:true});
     const nav=await call('Page.navigate',{url:expected},sessionId);
@@ -82,7 +87,7 @@ async function run(value,profile) {
       const result=await call('Runtime.evaluate',{expression,returnByValue:true},sessionId);
       if(result.exceptionDetails)throw Error('Could not read the test fixture document');
       return result.result?.value;
-    },expected);
+    },expected,Math.max(0,Math.min(55000,62000-(performance.now()-started))));
     process.stdout.write(html+'\n');
   }finally{
     if(chrome.pid&&chrome.exitCode===null&&chrome.signalCode===null) {
@@ -112,6 +117,7 @@ async function selfTest(){
     inbound.write(reply.slice(0,12));inbound.write(reply.slice(12));
   });
   assert.deepEqual(await call('Synthetic.ping'),{ok:true});
+  await assert.rejects(call('Synthetic.noReply',{},undefined,1),/Synthetic.noReply did not reply/);
   const pending=call('Synthetic.unfinished');
   inbound.end();
   await assert.rejects(pending,/pipe closed/);
