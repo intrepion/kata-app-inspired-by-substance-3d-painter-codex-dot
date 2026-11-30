@@ -24,12 +24,16 @@ for attempt in {1..40}; do
   sleep 0.25
 done
 if [[ $ready != 1 ]]; then cat "$2/server.log"; exit 1; fi
+req -fsS "$origin/tests/coverage-regression.html" >/dev/null
 test "$(req -sS -o /dev/null -w '%{http_code}' -I "$origin/")" = 200
 test "$(req -sS -o /dev/null -w '%{http_code}' "$origin/not-present")" = 404
 test "$(req -sS -o /dev/null -w '%{http_code}' -X POST "$origin/")" = 405
 timeout 70s google-chrome --headless --no-sandbox --disable-gpu --disable-dev-shm-usage \
   --disable-background-networking --no-first-run --user-data-dir="$2/profile" \
   --dump-dom --timeout=50000 --virtual-time-budget=40000 "$url" > "$2/dom.html"
+timeout 70s google-chrome --headless --no-sandbox --disable-gpu --disable-dev-shm-usage \
+  --disable-background-networking --no-first-run --user-data-dir="$2/regression-profile" \
+  --dump-dom --timeout=50000 --virtual-time-budget=40000 "$origin/tests/coverage-regression.html" > "$2/regression-dom.html"
 kill -TERM "$server"
 wait "$server"
 trap - EXIT
@@ -39,4 +43,4 @@ sudo unshare --net -- bash -euc '
   exec setpriv --reuid="$1" --regid="$2" --clear-groups --no-new-privs \
     env -i PATH="$3" HOME="$4" bash "$4/run.sh" "$4/stage" "$4"
 ' _ "$(id -u)" "$(id -g)" "$PATH" "$tmp"
-node "$tools/report.cjs" report "$tmp/stage" "$tmp/dom.html" "$tmp/coverage.json"
+node "$tools/report.cjs" report "$tmp/stage" "$tmp/dom.html" "$tmp/regression-dom.html" "$tmp/coverage.json"
