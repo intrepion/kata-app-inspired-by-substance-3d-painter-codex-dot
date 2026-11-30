@@ -91,6 +91,38 @@ try{
   file({...candidate,name:'Wrong size candidate',layers:[{...candidate.layers[0],png:small.toDataURL()}]});
   await wait(()=>$('status').textContent.startsWith('Could not open: Each PNG layer must be 512')&&!d.querySelector('main').inert,'wrong-sized image rejected');
   check('wrong-sized project image is rejected without replacing the project',$('material-name').textContent==='Untitled surface'&&saved().name==='Untitled surface');
+  let gestureId=0;
+  async function dragOn(canvas, points) {
+    const f=frame.getBoundingClientRect(), r=canvas.getBoundingClientRect();
+    const request={id:++gestureId,points:points.map(([x,y])=>[
+      Math.round(f.left+frame.clientLeft+r.left+x*r.width),
+      Math.round(f.top+frame.clientTop+r.top+y*r.height)
+    ])};
+    window.__patinaGesture=request;
+    await wait(()=>window.__patinaGestureDone===request.id,'real pointer gesture completed');
+  }
+  const gUV=$('uv'),gStage=$('stage');
+  key(gUV,'b');
+  const uvBase=cut();
+  await dragOn(gUV,[[.3,.45],[.36,.45],[.41,.45]]);
+  const uvMarked=cut();
+  key(gUV,'e');await dragOn(gUV,[[.3,.45],[.36,.45],[.41,.45]]);
+  check('real UV pointer stroke paints and erases',uvMarked!==uvBase&&cut()!==uvMarked&&$('status').textContent==='Erased from selected layer.');
+  key(gUV,'b');const sphereBase=cut();
+  await dragOn(gStage,[[.49,.45],[.05,.08],[.51,.45],[.52,.45]]);
+  check('real sphere pointer stroke resumes after leaving its surface',cut()!==sphereBase&&$('status').textContent==='Brushstroke saved.');
+  key(gStage,'o');const orbitTexture=cut(),yawBefore=saved().yaw;
+  await dragOn(gStage,[[.48,.45],[.56,.45],[.6,.45]]);
+  const yawAfter=saved().yaw;
+  await dragOn(gUV,[[.3,.45],[.4,.45]]);
+  check('orbit drag updates yaw while UV drag in orbit mode does not paint',yawAfter!==yawBefore&&saved().yaw===yawAfter&&cut()===orbitTexture);
+  change('color','#d99128');const beforeStamp=cut();key(gStage,' ','Space');
+  check('sphere keyboard stamp exits orbit and paints',brush()&&cut()!==beforeStamp);
+  key(gUV,'ArrowUp');const up=$('status').textContent;
+  key(gUV,'ArrowDown');const down=$('status').textContent;
+  key(gUV,'ArrowRight');const right=$('status').textContent;
+  check('UV keyboard moves in both axes',/^UV cursor: /.test(up)&&up!==down&&down!==right);
+  click('reset-view');
   const realms=[structuredClone(w.__patinaAuthoredCoverage__)];
   await new Promise(resolve=>{frame.onload=resolve;frame.src='../?qa=1&coverage-reload=1';});
   const next=frame.contentDocument;

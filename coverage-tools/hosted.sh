@@ -26,6 +26,8 @@ done
 if [[ $ready != 1 ]]; then cat "$2/server.log"; exit 1; fi
 req -fsS "$origin/tests/coverage-regression.html" >/dev/null
 test "$(req -sS -o /dev/null -w '%{http_code}' -I "$origin/")" = 200
+test "$(req -fsS -o "$2/license.txt" -w '%{content_type}' "$origin/LICENSE")" = application/octet-stream
+grep -q 'MIT License' "$2/license.txt"
 test "$(req -sS -o /dev/null -w '%{http_code}' "$origin/not-present")" = 404
 test "$(req -sS -o /dev/null -w '%{http_code}' -X POST "$origin/")" = 405
 timeout 70s node "$3" "$url" "$2/profile" > "$2/dom.html"
