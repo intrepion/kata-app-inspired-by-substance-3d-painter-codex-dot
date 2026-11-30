@@ -10,7 +10,7 @@ const {createCoverageMap} = require('istanbul-lib-coverage');
 const roots = ['src/app.ts','src/model.ts','server.mjs','scripts/build.mjs'];
 const input = ['package.json','index.html','styles.css','favicon.svg','app.json','LICENSE','tests/model.test.mjs'];
 const variable = '__patinaAuthoredCoverage__';
-const checkRows = ['hidden layer blocks paint','layer order changes and restores','blank study confirms and replaces','dirty replacement cancellation preserves project','keyboard tool shortcuts select actual tools','brush controls and grain change raster','eraser changes selected paint without flattening','reset view restores default yaw','roughness and metallic controls update','roughness and metallic PNGs decode to selected values','reload restores saved materials and blank study'];
+const checkRows = ['hidden layer blocks paint','layer order changes and restores','blank study confirms and replaces','dirty replacement cancellation preserves project','keyboard tool shortcuts select actual tools','brush controls and grain change raster','eraser changes selected paint without flattening','reset view restores default yaw','roughness and metallic controls update','roughness and metallic PNGs decode to selected values',"layer controls honor both limits and preserve the restored layer count","focused controls keep shortcuts from switching the current tool","Save shortcut exports the current editable project","declining a project import keeps the current project","wrong-sized project image is rejected without replacing the project",'reload restores saved materials and blank study'];
 const legacyRows=["Study renders with three texture layers","Keyboard painting changes texture","Undo restores raster pixels","Redo restores raster pixels","Add layer creates fourth layer","Opacity updates selected layer","Remove layer retains three layers","Metal preset sets material properties","Keyboard orbit changes preview","Keyboard orbit autosaves view","Project export embeds raster layers","Project import restores editable state","PNG map export produces image blob","Invalid import keeps current project","Rename updates the editable layer","Autosave restores the imported project and renamed layer after reload"];
 const [mode, first, second, third, fourth] = process.argv.slice(2);
 const planned = 'df1870850f50ca72065afff31bb7761f029754cb';
@@ -101,6 +101,24 @@ function browser(dom,legacy=false){
   for(const realm of realms) A.ok(Object.hasOwn(realm,'src/app.ts')&&Object.hasOwn(realm,'src/model.ts'),'each realm must run the app');
   return realms;
 }
+function zeroHitBranches(seed,aggregate) {
+  const compact={};
+  for(const name of roots) {
+    const source=seed[name], running=aggregate[name];
+    A.deepEqual(running.branchMap,source.branchMap,name+' authored branch IDs after merge');
+    A.deepEqual(Object.keys(running.b),Object.keys(source.b),name+' authored branch keys after merge');
+    compact[name]=[];
+    for(const [id,branch] of Object.entries(source.branchMap)) {
+      A.equal(running.b[id].length,branch.locations.length,name+' outcome count after merge');
+      running.b[id].forEach((hits,i)=>{
+        if(hits!==0)return;
+        const {start,end}=branch.locations[i];
+        compact[name].push([id,i,branch.type,start.line,start.column,end.line,end.column]);
+      });
+    }
+  }
+  return compact;
+}
 function merge(maps,parts) {
   A.deepEqual(Object.keys(maps).sort(),[...roots].sort(),'whole authored inventory');
   const total=createCoverageMap(exact(maps));const seen=new Set();
@@ -133,8 +151,9 @@ else if(mode==='report'){
   const node=[model,server,build];
   const perSuite={targeted:merge(maps,[...node,...app]).total,regression:merge(maps,[...node,...existing]).total};
   const result=merge(maps,[...node,...existing,...app]);
-  fs.writeFileSync(fourth,JSON.stringify({mode:'report-only',checkout,perSuite,...result},null,2)+'\n',{flag:'wx'});
-  console.log(JSON.stringify({checkout,total:result.total,files:result.files,perSuite}));
+  const zeroHits=zeroHitBranches(maps,result.raw);
+  fs.writeFileSync(fourth,JSON.stringify({mode:'report-only',checkout,perSuite,zeroHits,...result},null,2)+'\n',{flag:'wx'});
+  console.log(JSON.stringify({checkout,total:result.total,files:result.files,perSuite,zeroHits}));
 }else if(mode==='self-test'){
   if(first) {
     A.ok(second,'staged fixture output required');
@@ -161,5 +180,11 @@ else if(mode==='report'){
   left[0][roots[0]].b['0']=[1,0];right[0][roots[0]].b['0']=[0,1];
   A.equal(merge(maps,[...left,...right]).total.branches.covered,2);
   A.equal(merge(maps,[...left,...left]).total.branches.covered,1);
+  const missing=zeroHitBranches(maps,merge(maps,left).raw);
+  A.equal(missing[roots[0]].length,1);
+  A.deepEqual(missing[roots[0]][0].slice(0,3),['0',1,'cond-expr']);
+  const changed=exact(merge(maps,left).raw);
+  changed[roots[0]].branchMap['0'].type='unexpected';
+  A.throws(()=>zeroHitBranches(maps,changed),/authored branch IDs/);
   console.log('PASS: whole-app map merge, runtime roots, malformed counters, DOM and assertion count');
 }else throw Error('Use stage REPO NEW_STAGE, report STAGE TARGETED_DOM REGRESSION_DOM OUTPUT, or self-test');
