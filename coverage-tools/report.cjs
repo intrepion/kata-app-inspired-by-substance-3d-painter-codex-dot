@@ -11,7 +11,8 @@ const roots = ['src/app.ts','src/model.ts','server.mjs','scripts/build.mjs'];
 const input = ['package.json','index.html','styles.css','favicon.svg','app.json','LICENSE','tests/model.test.mjs'];
 const variable = '__patinaAuthoredCoverage__';
 const checkRows = ['hidden layer blocks paint','layer order changes and restores','blank study confirms and replaces','dirty replacement cancellation preserves project','keyboard tool shortcuts select actual tools','brush controls and grain change raster','eraser changes selected paint without flattening','reset view restores default yaw','roughness and metallic controls update','roughness and metallic PNGs decode to selected values','reload restores saved materials and blank study'];
-const [mode, first, second, third] = process.argv.slice(2);
+const legacyRows=["Study renders with three texture layers","Keyboard painting changes texture","Undo restores raster pixels","Redo restores raster pixels","Add layer creates fourth layer","Opacity updates selected layer","Remove layer retains three layers","Metal preset sets material properties","Keyboard orbit changes preview","Keyboard orbit autosaves view","Project export embeds raster layers","Project import restores editable state","PNG map export produces image blob","Invalid import keeps current project","Rename updates the editable layer","Autosave restores the imported project and renamed layer after reload"];
+const [mode, first, second, third, fourth] = process.argv.slice(2);
 const planned = 'df1870850f50ca72065afff31bb7761f029754cb';
 const exact = (x) => JSON.parse(JSON.stringify(x));
 const normalize = (x) => x.replace(/\r\n/g,'\n');
@@ -29,7 +30,7 @@ function stage(repo,out){
   // On the exact baseline or a reviewed descendant, validate tool boundary separately.
   const checkout=cp.execFileSync('git',['rev-parse','HEAD'],{cwd:repo,encoding:'utf8'}).trim();
   cp.execFileSync('git',['merge-base','--is-ancestor',planned,checkout],{cwd:repo});
-  for(const n of roots.concat(input,['src/app.js','src/model.js'])){
+  for(const n of roots.concat(input,['src/app.js','src/model.js','tests/browser.html'])){
     const expected=cp.execFileSync('git',['rev-parse',planned+':'+n],{cwd:repo,encoding:'utf8'}).trim();
     const actual=cp.execFileSync('git',['hash-object','--no-filters',n],{cwd:repo,encoding:'utf8'}).trim();
     A.equal(actual,expected,n+' differs from baseline');
@@ -45,6 +46,8 @@ function stage(repo,out){
     put(out,target,typed?transpile(code,name):code);
   }
   put(out,'tests/coverage-targeted.html',fs.readFileSync(path.join(__dirname,'targeted.html')));
+  const regression=read(path.join(repo,'tests/browser.html'));
+  put(out,'tests/coverage-regression.html',addCoverageCapture(regression));
   put(out,'coverage-meta.json',JSON.stringify({checkout,maps}));
   // Use only inside a disposable controlled loopback namespace. Separate files per process.
   put(out,'coverage-preload.cjs',String.raw`const fs=require('node:fs');
@@ -54,7 +57,24 @@ process.on('exit',()=>fs.writeFileSync(dest,JSON.stringify(globalThis.__patinaAu
 process.once('SIGTERM',()=>process.exit(0));
 `);
 }
-function browser(dom){
+function addCoverageCapture(html) {
+  const reload="await new Promise(r=>{frame.onload=r;frame.src='../?qa=1&reload=1';});";
+  const done="frame.contentWindow.localStorage.removeItem('kata-patina-v1-qa');";
+  const finish="document.title=rows.some(x=>x.startsWith('FAIL')||x.startsWith('ERROR'))?'FAIL':'PASS';";
+  const once=(code,anchor,replace)=>{
+    A.equal(code.split(anchor).length,2,'exact regression capture anchor: '+anchor);
+    return code.replace(anchor,replace);
+  };
+  let staged=once(html,reload,"const beforeReload=structuredClone(w.__patinaAuthoredCoverage__);"+reload);
+  staged=once(staged,done,"const afterReload=structuredClone(frame.contentWindow.__patinaAuthoredCoverage__);"
+    +"const receipt=document.createElement('pre');receipt.id='coverage-data';receipt.hidden=true;"
+    +"const bytes=new TextEncoder().encode(JSON.stringify([beforeReload,afterReload]));"
+    +"let raw='';for(let i=0;i<bytes.length;i+=4096)raw+=String.fromCharCode(...bytes.subarray(i,i+4096));"
+    +"receipt.textContent=btoa(raw);document.body.append(receipt);"+done);
+  A.ok(staged.includes(finish),'unchanged legacy PASS/FAIL result');
+  return staged;
+}
+function browser(dom,legacy=false){
   const extract=(id) => {
     const hits=[...dom.matchAll(new RegExp('<pre id="'+id+'"(?: hidden(?:="")?)?>([^<]*)</pre>','g'))];
     A.equal(hits.length,1,'rendered record '+id);
@@ -62,7 +82,11 @@ function browser(dom){
     return JSON.parse(Buffer.from(value,'base64').toString('utf8'));
   };
   A.match(dom,/<title>PASS<\/title>/,'browser title did not pass');
-  A.deepEqual(extract('coverage-checks'),checkRows);
+  if(legacy) {
+    const result=[...dom.matchAll(/<pre id="result">([^<]*)<\/pre>/g)];
+    A.equal(result.length,1,'exact legacy DOM result');
+    A.deepEqual(result[0][1].split('\n'),[...legacyRows.map(x=>'PASS '+x),'All 16 checks passed.']);
+  } else A.deepEqual(extract('coverage-checks'),checkRows);
   const realms=extract('coverage-data');
   A.ok(Array.isArray(realms));
   A.equal(realms.length,2,'one coverage map before and one after reload');
@@ -95,12 +119,21 @@ if(mode==='stage')stage(path.resolve(first),path.resolve(second));
 else if(mode==='report'){
   const {checkout,maps}=json(path.join(first,'coverage-meta.json'));
   const model=json(path.join(first,'model.json')),server=json(path.join(first,'server.json')),build=json(path.join(first,'build.json'));
+  const existing=browser(read(third),true);
   const app=browser(read(second));
   A.ok(Object.hasOwn(server,'server.mjs')&&Object.hasOwn(build,'scripts/build.mjs')&&Object.hasOwn(model,'src/model.ts'));
-  const result=merge(maps,[model,server,build,...app]);
-  fs.writeFileSync(third,JSON.stringify({mode:'report-only',checkout,...result},null,2)+'\n',{flag:'wx'});
-  console.log(JSON.stringify({checkout,total:result.total,files:result.files}));
+  const node=[model,server,build];
+  const perSuite={targeted:merge(maps,[...node,...app]).total,regression:merge(maps,[...node,...existing]).total};
+  const result=merge(maps,[...node,...existing,...app]);
+  fs.writeFileSync(fourth,JSON.stringify({mode:'report-only',checkout,perSuite,...result},null,2)+'\n',{flag:'wx'});
+  console.log(JSON.stringify({checkout,total:result.total,files:result.files,perSuite}));
 }else if(mode==='self-test'){
+  if(first) {
+    A.ok(second,'staged fixture output required');
+    const original=read(first), changed=addCoverageCapture(original);
+    A.ok(changed.includes('Undo restores raster pixels')&&changed.includes('Redo restores raster pixels'));
+    fs.writeFileSync(second,changed,{flag:'wx'});
+  }
   const encode=x=>Buffer.from(JSON.stringify(x)).toString('base64');
   const maps={};const parts=roots.map(n=>{
     const i=createInstrumenter();i.instrumentSync('function f(x){return x?1:0} f(true);',n);const data=exact(i.lastFileCoverage());maps[n]=data;
@@ -113,5 +146,12 @@ else if(mode==='report'){
   const dom='<title>PASS</title><pre id="coverage-checks">'+encode(checkRows)+'</pre><pre id="coverage-data">'+encode(realms)+'</pre>';
   A.deepEqual(browser(dom),realms);A.throws(()=>browser(dom.replace(encode(realms),encode(realms.slice(1)))));A.throws(()=>browser(dom.replace('PASS','FAIL')));
   A.throws(()=>browser(dom.replace(encode(checkRows),encode(checkRows.slice(1)))));
+  const legacy='<title>PASS</title><pre id="result">'+[...legacyRows.map(x=>'PASS '+x),'All 16 checks passed.'].join('\n')+'</pre><pre id="coverage-data" hidden="">'+encode(realms)+'</pre>';
+  A.deepEqual(browser(legacy,true),realms);
+  A.throws(()=>browser(legacy.replace('All 16','All 15'),true));
+  const left=exact(parts),right=exact(parts);
+  left[0][roots[0]].b['0']=[1,0];right[0][roots[0]].b['0']=[0,1];
+  A.equal(merge(maps,[...left,...right]).total.branches.covered,2);
+  A.equal(merge(maps,[...left,...left]).total.branches.covered,1);
   console.log('PASS: whole-app map merge, runtime roots, malformed counters, DOM and assertion count');
-}else throw Error('Use stage REPO NEW_STAGE, report STAGE DOM OUTPUT, or self-test');
+}else throw Error('Use stage REPO NEW_STAGE, report STAGE TARGETED_DOM REGRESSION_DOM OUTPUT, or self-test');
