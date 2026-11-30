@@ -71,6 +71,14 @@ function addCoverageCapture(html) {
     +"const bytes=new TextEncoder().encode(JSON.stringify([beforeReload,afterReload]));"
     +"let raw='';for(let i=0;i<bytes.length;i+=4096)raw+=String.fromCharCode(...bytes.subarray(i,i+4096));"
     +"receipt.textContent=btoa(raw);document.body.append(receipt);"+done);
+  const invalidImport="await tick();check('Invalid import keeps current project'";
+  const invalidWait="const invalidEnd=performance.now()+6000;"
+    +"for(;;){const status=d.getElementById('status').textContent;"
+    +"const inert=d.querySelector('main').inert;"
+    +"if(status.startsWith('Could not open: Not a Patina Lab project.')&&!inert)break;"
+    +"if(performance.now()>=invalidEnd)throw Error('Invalid import did not settle: '+JSON.stringify({status,inert,material:d.getElementById('material-name').textContent}));"
+    +"await new Promise(r=>setTimeout(r,25));}";
+  staged=once(staged,invalidImport,invalidWait+"check('Invalid import keeps current project'");
   A.ok(staged.includes(finish),'unchanged legacy PASS/FAIL result');
   return staged;
 }
