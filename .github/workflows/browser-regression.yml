@@ -1,0 +1,87 @@
+name: Patina Lab browser regression
+on:
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: patina-lab-browser-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  browser:
+    name: Verify browser regression
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4.4.0
+        with:
+          node-version: '22'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run compile
+      - run: git diff --exit-code -- src/app.js src/model.js
+      - name: Run browser regression on isolated loopback
+        shell: bash
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          trap 'rm -rf -- "$tmp"' EXIT
+          printf 'Checkout: %s\n' "$(git rev-parse HEAD)"
+          google-chrome --version
+          cat > "$tmp/run.sh" <<'SH'
+          set -euo pipefail
+          cd "$1"
+          node server.mjs --host 127.0.0.1 --port 4187 >"$2/server.log" 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          url=http://127.0.0.1:4187/tests/browser.html
+          ready=0
+          for attempt in {1..40}; do
+            if curl --disable --noproxy '*' --max-time 1 -fsS "$url" >/dev/null 2>&1; then ready=1; break; fi
+            sleep 0.25
+          done
+          if [[ $ready != 1 ]]; then cat "$2/server.log"; exit 1; fi
+          timeout 65s google-chrome --headless --no-sandbox --disable-gpu --disable-dev-shm-usage \
+            --disable-background-networking --no-first-run --user-data-dir="$2/profile" \
+            --dump-dom --timeout=45000 --virtual-time-budget=35000 "$url" >"$2/dom.html"
+          SH
+          sudo unshare --net -- bash -euc '
+            ip link set dev lo up
+            exec setpriv --reuid="$1" --regid="$2" --clear-groups --no-new-privs \
+              env -i PATH="$3" HOME="$5" bash "$5/run.sh" "$4" "$5"
+          ' _ "$(id -u)" "$(id -g)" "$PATH" "$PWD" "$tmp"
+          python3 - "$tmp/dom.html" <<'PY'
+          from html.parser import HTMLParser
+          from pathlib import Path
+          import sys
+
+          class Result(HTMLParser):
+              title = []
+              result = []
+              in_title = False
+              in_result = False
+              def handle_starttag(self, tag, attrs):
+                  self.in_title = tag == "title"
+                  if tag == "pre" and dict(attrs).get("id") == "result":
+                      self.in_result = True
+              def handle_endtag(self, tag):
+                  if tag == "title":
+                      self.in_title = False
+                  if tag == "pre":
+                      self.in_result = False
+              def handle_data(self, data):
+                  if self.in_title:
+                      self.title.append(data)
+                  if self.in_result:
+                      self.result.append(data)
+
+          output = Result()
+          output.feed(Path(sys.argv[1]).read_text())
+          rows = "".join(output.result).splitlines()
+          assert "".join(output.title).strip() == "PASS", rows
+          assert len(rows) == 17 and rows[-1] == "All 16 checks passed.", rows
+          assert all(row.startswith("PASS ") for row in rows[:-1]), rows
+          assert "PASS Autosave restores the imported project and renamed layer after reload" in rows, rows
+          print("\n".join(rows))
+          PY
