@@ -1,6 +1,8 @@
 'use strict';
 const assert = require('node:assert/strict');
 const {spawn} = require('node:child_process');
+const fs = require('node:fs');
+const os = require('node:os');
 const {performance} = require('node:perf_hooks');
 const {setTimeout: delay} = require('node:timers/promises');
 
@@ -12,8 +14,8 @@ function checkedUrl(value) {
   return url.href;
 }
 
-function pipe(read, write) {
-  let prefix='', ids=0, closed;
+function pipe(read, write, firstInbound=()=>{}) {
+  let prefix='', ids=0, closed, sawBytes=false;
   const pending=new Map();
   const end=err=>{
     closed??=err;
@@ -23,6 +25,7 @@ function pipe(read, write) {
   read.setEncoding('utf8');
   read.on('data',chunk=>{
     try {
+      if(!sawBytes&&chunk.length){sawBytes=true;firstInbound();}
       prefix+=chunk;
       for(let i;(i=prefix.indexOf('\0'))>=0;) {
         const msg=JSON.parse(prefix.slice(0,i));prefix=prefix.slice(i+1);
@@ -75,6 +78,35 @@ async function trustedGesture(call,sessionId,request,last) {
   await send('mouseReleased',points.at(-1),{button:'left',buttons:0,clickCount:1});
   return request.id;
 }
+function parseResources(cpu,mem,pressure,self,child) {
+  const cpuFields=cpu.match(/^cpu\s+((?:[0-9]+\s+){7}[0-9]+)/m)?.[1].trim().split(/\s+/).map(Number)??null;
+  const available=Number(mem.match(/^MemAvailable:\s+([0-9]+)\s+kB/m)?.[1])||null;
+  const cpuSome=Number(pressure.match(/^some avg10=([0-9.]+)/m)?.[1]??NaN);
+  const status=s=>({
+    state:s.match(/^State:\s+([A-Z])/m)?.[1]??null,
+    rssKiB:Number(s.match(/^VmRSS:\s+([0-9]+)\s+kB/m)?.[1])||null,
+    threads:Number(s.match(/^Threads:\s+([0-9]+)/m)?.[1])||null
+  });
+  return {cpuFields,available,cpuSomeAvg10:Number.isFinite(cpuSome)?cpuSome:null,
+    node:status(self),chrome:status(child)};
+}
+function startupTrace(testPath, started, child) {
+  if(process.platform!=='linux')return {mark(){},stop(){}};
+  const read=p=>{try{return fs.readFileSync(p,'utf8')}catch{return ''}};
+  const mark=(stage,extra={})=>{
+    const elapsedMs=Math.round(performance.now()-started);
+    const pid=child.pid;
+    const resources=parseResources(read('/proc/stat'),read('/proc/meminfo'),read('/proc/pressure/cpu'),
+      read('/proc/self/status'),Number.isSafeInteger(pid)&&pid>0?read('/proc/'+pid+'/status'):'');
+    console.error('Chrome startup diagnostic '+JSON.stringify({testPath,stage,elapsedMs,resources,
+      load:os.loadavg().map(x=>Math.round(x*100)/100),...extra}));
+  };
+  const samples=[5000,10000].map(expected=>{
+    const timer=setTimeout(()=>mark('waiting',{expectedMs:expected}),expected);
+    timer.unref();return timer;
+  });
+  return {mark,stop(){samples.forEach(clearTimeout)}};
+}
 async function run(value,profile) {
   const expected=checkedUrl(value);
   assert.ok(profile);
@@ -85,15 +117,22 @@ async function run(value,profile) {
     '--disable-background-networking','--no-first-run','--remote-debugging-pipe',
     '--user-data-dir='+profile,'about:blank'
   ],{stdio:['ignore','ignore','inherit','pipe','pipe']});
-  const call=pipe(chrome.stdio[4],chrome.stdio[3]);
+  const diag=startupTrace(new URL(expected).pathname,started,chrome);
+  diag.mark('spawn-requested');
+  chrome.once('exit',(code,signal)=>diag.mark('child-exit',{code,signal}));
+  const call=pipe(chrome.stdio[4],chrome.stdio[3],()=>diag.mark('first-pipe-bytes'));
   const spawned=new Promise((resolve,reject)=>{chrome.once('spawn',resolve);chrome.once('error',reject);});
   const reaped=new Promise(resolve=>chrome.once('close',resolve));
   try{
     await spawned;
+    diag.mark('spawned');
     const version=await call('Browser.getVersion',{},undefined,15000);
+    diag.mark('version-reply');
+    diag.stop();
     assert.match(version?.product??'',/Chrome\//,'Chrome debugging pipe readiness');
     console.error('Chrome debugging pipe ready after '+Math.round(performance.now()-started)+' ms');
     const {targetId}=await call('Target.createTarget',{url:'about:blank'});
+    diag.mark('target-created');
     const {sessionId}=await call('Target.attachToTarget',{targetId,flatten:true});
     const gestures=new URL(expected).pathname==='/tests/coverage-targeted.html';
     let lastGesture=0;
@@ -112,7 +151,11 @@ async function run(value,profile) {
       return value;
     },expected,Math.max(0,Math.min(55000,62000-(performance.now()-started))));
     process.stdout.write(html+'\n');
+  }catch(err){
+    diag.mark('failed',{errorType:err.name});
+    throw err;
   }finally{
+    diag.stop();
     if(chrome.pid&&chrome.exitCode===null&&chrome.signalCode===null) {
       chrome.kill('SIGTERM');
       const ended=await Promise.race([reaped.then(()=>true),delay(2000).then(()=>false)]);
@@ -137,14 +180,20 @@ async function selfTest(){
   assert.equal(await trustedGesture(mock,'synthetic',{id:1,points:[[100,100],[120,120],[150,140]]},0),1);
   assert.deepEqual(sent.map(x=>x[1].type),['mouseMoved','mousePressed','mouseMoved','mouseMoved','mouseReleased']);
   await assert.rejects(()=>trustedGesture(mock,'synthetic',{id:2,points:[[100,100],[1440,100]]},1));
-  const inbound=new PassThrough(),outbound=new PassThrough();
-  const call=pipe(inbound,outbound);
+  assert.deepEqual(parseResources('cpu 10 2 3 4 5 6 7 8 9','MemAvailable: 42 kB',
+    'some avg10=0.17 avg60=0.01','State: S (sleeping)\nVmRSS: 20 kB\nThreads: 3',''),{
+    cpuFields:[10,2,3,4,5,6,7,8],available:42,cpuSomeAvg10:.17,node:{state:'S',rssKiB:20,threads:3},
+    chrome:{state:null,rssKiB:null,threads:null}
+  });
+  const inbound=new PassThrough(),outbound=new PassThrough();let first=0;
+  const call=pipe(inbound,outbound,()=>first++);
   outbound.once('data',buf=>{
     const msg=JSON.parse(buf.toString().slice(0,-1));
     const reply=JSON.stringify({id:msg.id,result:{ok:true}})+'\0';
     inbound.write(reply.slice(0,12));inbound.write(reply.slice(12));
   });
   assert.deepEqual(await call('Synthetic.ping'),{ok:true});
+  assert.equal(first,1);
   await assert.rejects(call('Synthetic.noReply',{},undefined,1),/Synthetic.noReply did not reply/);
   const pending=call('Synthetic.unfinished');
   inbound.end();
