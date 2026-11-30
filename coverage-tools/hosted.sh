@@ -28,12 +28,8 @@ req -fsS "$origin/tests/coverage-regression.html" >/dev/null
 test "$(req -sS -o /dev/null -w '%{http_code}' -I "$origin/")" = 200
 test "$(req -sS -o /dev/null -w '%{http_code}' "$origin/not-present")" = 404
 test "$(req -sS -o /dev/null -w '%{http_code}' -X POST "$origin/")" = 405
-timeout 70s google-chrome --headless --no-sandbox --disable-gpu --disable-dev-shm-usage \
-  --disable-background-networking --no-first-run --user-data-dir="$2/profile" \
-  --dump-dom --timeout=50000 --virtual-time-budget=40000 "$url" > "$2/dom.html"
-timeout 70s google-chrome --headless --no-sandbox --disable-gpu --disable-dev-shm-usage \
-  --disable-background-networking --no-first-run --user-data-dir="$2/regression-profile" \
-  --dump-dom --timeout=50000 --virtual-time-budget=40000 "$origin/tests/coverage-regression.html" > "$2/regression-dom.html"
+timeout 70s node "$3" "$url" "$2/profile" > "$2/dom.html"
+timeout 70s node "$3" "$origin/tests/coverage-regression.html" "$2/regression-profile" > "$2/regression-dom.html"
 kill -TERM "$server"
 wait "$server"
 trap - EXIT
@@ -41,6 +37,6 @@ SH
 sudo unshare --net -- bash -euc '
   ip link set dev lo up
   exec setpriv --reuid="$1" --regid="$2" --clear-groups --no-new-privs \
-    env -i PATH="$3" HOME="$4" bash "$4/run.sh" "$4/stage" "$4"
-' _ "$(id -u)" "$(id -g)" "$PATH" "$tmp"
+    env -i PATH="$3" HOME="$4" bash "$4/run.sh" "$4/stage" "$4" "$5"
+' _ "$(id -u)" "$(id -g)" "$PATH" "$tmp" "$repo/tests/browser-wall-clock.cjs"
 node "$tools/report.cjs" report "$tmp/stage" "$tmp/dom.html" "$tmp/regression-dom.html" "$tmp/coverage.json"

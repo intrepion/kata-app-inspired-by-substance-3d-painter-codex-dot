@@ -42,9 +42,7 @@ jobs:
             sleep 0.25
           done
           if [[ $ready != 1 ]]; then cat "$2/server.log"; exit 1; fi
-          timeout 65s google-chrome --headless --no-sandbox --disable-gpu --disable-dev-shm-usage \
-            --disable-background-networking --no-first-run --user-data-dir="$2/profile" \
-            --dump-dom --timeout=45000 --virtual-time-budget=35000 "$url" >"$2/dom.html"
+          timeout 70s node "$1/tests/browser-wall-clock.cjs" "$url" "$2/profile" >"$2/dom.html"
           SH
           sudo unshare --net -- bash -euc '
             ip link set dev lo up
