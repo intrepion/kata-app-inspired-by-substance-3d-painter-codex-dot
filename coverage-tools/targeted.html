@@ -63,6 +63,34 @@ try{
     }finally{bitmap.close();}
   }
   check('roughness and metallic PNGs decode to selected values',await sampleMap('roughness',94)&&await sampleMap('metallic',173));
+  for(let i=0;i<3;i++)click('add');
+  const atMax=$('add').disabled&&d.querySelectorAll('.layer').length===6;
+  for(let i=0;i<5;i++)click('remove');
+  const atMin=$('remove').disabled&&d.querySelectorAll('.layer').length===1;
+  click('add');click('add');
+  check('layer controls honor both limits and preserve the restored layer count',atMax&&atMin&&d.querySelectorAll('.layer').length===3);
+  const brush=()=>select('[data-tool="brush"]').getAttribute('aria-pressed')==='true';
+  $('uv').focus();key($('uv'),'b');
+  $('size').focus();key($('size'),'o');
+  check('focused controls keep shortcuts from switching the current tool',d.activeElement===$('size')&&brush());
+  blob=null;key($('size'),'s','KeyS',{ctrlKey:true});
+  const candidate=JSON.parse(await blob.text());
+  check('Save shortcut exports the current editable project',blob.type==='application/json'&&candidate.name==='Untitled surface'&&candidate.layers.length===3);
+  const file=(project)=>{
+    const dt=new w.DataTransfer();
+    dt.items.add(new w.File([JSON.stringify(project)],'candidate.patina',{type:'application/json'}));
+    $('file').files=dt.files;event($('file'),'change');
+  };
+  change('metallic','68');event($('metallic'),'change');
+  let prompted=false;w.confirm=()=>{prompted=true;return false;};
+  file({...candidate,name:'Declined candidate'});
+  await wait(()=>prompted&&!d.querySelector('main').inert,'declined import finished');
+  check('declining a project import keeps the current project',$('material-name').textContent==='Untitled surface'&&saved().name==='Untitled surface');
+  w.confirm=()=>true;
+  const small=d.createElement('canvas');small.width=small.height=1;
+  file({...candidate,name:'Wrong size candidate',layers:[{...candidate.layers[0],png:small.toDataURL()}]});
+  await wait(()=>$('status').textContent.startsWith('Could not open: Each PNG layer must be 512')&&!d.querySelector('main').inert,'wrong-sized image rejected');
+  check('wrong-sized project image is rejected without replacing the project',$('material-name').textContent==='Untitled surface'&&saved().name==='Untitled surface');
   const realms=[structuredClone(w.__patinaAuthoredCoverage__)];
   await new Promise(resolve=>{frame.onload=resolve;frame.src='../?qa=1&coverage-reload=1';});
   const next=frame.contentDocument;
