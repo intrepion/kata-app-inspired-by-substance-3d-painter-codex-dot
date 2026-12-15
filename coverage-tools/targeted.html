@@ -1,6 +1,6 @@
 <!doctype html><html lang="en"><meta charset="utf-8"><title>RUNNING</title>
 <pre id="result">Running.</pre><pre id="coverage-checks" hidden></pre><pre id="coverage-data" hidden></pre>
-<script>localStorage.removeItem('kata-patina-v1-qa');</script>
+<script>localStorage.setItem('kata-patina-v1','{broken');</script>
 <iframe id="app" title="Patina Lab" width="1240" height="850"></iframe>
 <script type="module">
 const frame=document.getElementById('app');
@@ -15,7 +15,7 @@ async function wait(predicate,label){
   }
 }
 try{
-  await new Promise(resolve=>{frame.onload=resolve;frame.src='../?qa=1';});
+  await new Promise(resolve=>{frame.onload=resolve;frame.src='../';});
   const w=frame.contentWindow,d=w.document,$=id=>d.getElementById(id);
   const cut=()=> $('uv').toDataURL();
   const click=id=>$(id).click();
@@ -25,8 +25,9 @@ try{
   const key=(target,k,code=k,options={})=>target.dispatchEvent(new w.KeyboardEvent('keydown',{key:k,code,bubbles:true,...options}));
   const coords=()=>d.querySelector('.layer.selected input');
   const order=()=>Array.from(d.querySelectorAll('.layer .label'),x=>x.textContent).join('|');
-  const saved=()=>JSON.parse(w.localStorage.getItem('kata-patina-v1-qa'));
+  const saved=()=>JSON.parse(w.localStorage.getItem('kata-patina-v1'));
   await wait(()=>d.querySelectorAll('.layer').length===3,'startup');
+  check('corrupt local draft recovers to the ceramic study',$('material-name').textContent==='Tidal ceramic'&&$('status').textContent.startsWith('Stored project could not be restored'));
   coords().click();const hidden=cut();key($('uv'),' ','Space');
   check('hidden layer blocks paint',cut()===hidden&&$('status').textContent.includes('Selected layer is hidden'));
   coords().click();
@@ -122,9 +123,80 @@ try{
   key(gUV,'ArrowDown');const down=$('status').textContent;
   key(gUV,'ArrowRight');const right=$('status').textContent;
   check('UV keyboard moves in both axes',/^UV cursor: /.test(up)&&up!==down&&down!==right);
+  key(gStage,'ArrowUp');key(gStage,'ArrowLeft');
+  key(gUV,'ArrowLeft');key(gUV,'ArrowUp','ArrowUp',{shiftKey:true});
+  const priorLayer=order();
+  w.prompt=()=>null;click('rename');
+  check('canceling rename keeps the layer labels',order()===priorLayer);
+  select('[data-finish="clay"]').click();
+  key(gUV,'z','KeyZ',{ctrlKey:true});
+  await wait(()=>$('status').textContent.startsWith('Undid the last edit.'),'keyboard undo settles');
+  check('keyboard undo restores the prior finish',saved().roughness===.37&&saved().metallic===.68);
+  key(gUV,'z','KeyZ',{ctrlKey:true,shiftKey:true});
+  await wait(()=>$('status').textContent.startsWith('Redid the edit.'),'keyboard redo settles');
+  check('keyboard redo reapplies the finish',saved().roughness===.9&&saved().metallic===0);
+  key(gUV,'z','KeyZ',{ctrlKey:true});
+  await wait(()=>saved().roughness===.37,'original finish restored');
+  const originalStore=w.Storage.prototype.setItem;
+  w.Storage.prototype.setItem=function(){throw new w.DOMException('fixture quota','QuotaExceededError');};
+  try{
+    change('roughness','52');event($('roughness'),'change');
+    check('failed autosave preserves the last saved project',$('status').textContent.includes('storage is full')&&saved().roughness===.37);
+    key(gUV,'z','KeyZ',{ctrlKey:true});
+    await wait(()=>$('roughness').value==='37'&&!$('redo').disabled,'undo after failed autosave settles');
+  }finally{w.Storage.prototype.setItem=originalStore;}
+  const noFile=new w.DataTransfer();$('file').files=noFile.files;event($('file'),'change');
+  const big=new w.DataTransfer();
+  big.items.add(new w.File([new Uint8Array(18000001)],'too-large.patina'));
+  $('file').files=big.files;event($('file'),'change');
+  await wait(()=>$('status').textContent.includes('smaller than 18 MB'),'oversized project rejected');
+  check('oversized project does not replace the surface',$('material-name').textContent==='Untitled surface'&&!d.querySelector('main').inert);
+  const noMap=w.HTMLCanvasElement.prototype.toBlob;
+  blob=null;
+  w.HTMLCanvasElement.prototype.toBlob=function(cb){cb(null);};
+  try{click('export');check('failed canvas encoding does not initiate a download',blob===null);}
+  finally{w.HTMLCanvasElement.prototype.toBlob=noMap;}
+  const beforeMiss=cut();
+  await dragOn(gStage,[[.05,.08],[.06,.09]]);
+  check('pointer gestures outside the sphere do not paint',cut()===beforeMiss);
+  coords().click();const blocked=cut();
+  await dragOn(gUV,[[.25,.25],[.28,.27]]);
+  await dragOn(gStage,[[.49,.45],[.05,.08],[.51,.45],[.52,.45]]);
+  check('a hidden layer blocks a full pointer stroke',cut()===blocked&&$('status').textContent.includes('Selected layer is hidden'));
+  coords().click();
+  key(gUV,'b');key(gUV,'o','KeyO',{ctrlKey:true});
+  check('unhandled modified keys do not change the tool',brush());
+  const priorDPR=Object.getOwnPropertyDescriptor(w,'devicePixelRatio');
+  Object.defineProperty(w,'devicePixelRatio',{configurable:true,value:0});
+  try{
+    click('reset-view');
+    await new Promise(resolve=>w.requestAnimationFrame(resolve));
+    check('missing pixel ratio uses one backing pixel per CSS pixel',gStage.width===Math.round(gStage.getBoundingClientRect().width));
+  }finally{if(priorDPR)Object.defineProperty(w,'devicePixelRatio',priorDPR);else delete w.devicePixelRatio;}
+  const decode=w.HTMLImageElement.prototype.decode;
+  let unblock;
+  const gate=new Promise(resolve=>{unblock=resolve;});
+  w.HTMLImageElement.prototype.decode=function(){return gate.then(()=>decode.call(this));};
+  try{
+    file({...candidate,name:'Loading candidate'});
+    await wait(()=>d.querySelector('main').inert,'valid import is still loading');
+    const pendingTexture=cut();
+    gUV.dispatchEvent(new w.PointerEvent('pointerdown',{bubbles:true,pointerId:9,clientX:10,clientY:10}));
+    key(gUV,'z','KeyZ',{ctrlKey:true});
+    file({...candidate,name:'Stale file selection'});
+    check('late pointer and file events cannot interrupt import',cut()===pendingTexture&&$('status').textContent.startsWith('Please wait'));
+  }finally{w.HTMLImageElement.prototype.decode=decode;unblock();}
+  await wait(()=>$('material-name').textContent==='Loading candidate'&&!d.querySelector('main').inert,'first import completed');
+  click('undo');
+  await wait(()=>$('material-name').textContent==='Untitled surface','undo restores blank study');
+  w.confirm=()=>true;
+  click('sample');
+  check('confirmed sample load restores the ceramic study',$('material-name').textContent==='Tidal ceramic');
+  click('undo');
+  await wait(()=>$('material-name').textContent==='Untitled surface'&&saved().metallic===.68,'undo restores the edited blank study');
   click('reset-view');
   const realms=[structuredClone(w.__patinaAuthoredCoverage__)];
-  await new Promise(resolve=>{frame.onload=resolve;frame.src='../?qa=1&coverage-reload=1';});
+  await new Promise(resolve=>{frame.onload=resolve;frame.src='../?coverage-reload=1';});
   const next=frame.contentDocument;
   await wait(()=>next.querySelectorAll('.layer').length===3,'reload initialized');
   check('reload restores saved materials and blank study',next.getElementById('material-name').textContent==='Untitled surface'

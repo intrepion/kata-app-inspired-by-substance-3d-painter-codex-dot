@@ -12,6 +12,7 @@ set -euo pipefail
 cd "$1"
 PATINA_COVERAGE_OUT="$PWD/model.json" node --require ./coverage-preload.cjs tests/model.test.mjs
 PATINA_COVERAGE_OUT="$PWD/build.json" node --require ./coverage-preload.cjs scripts/build.mjs
+PATINA_COVERAGE_OUT="$PWD/server-defaults.json" node --require ./coverage-preload.cjs preview-boundaries.mjs
 PATINA_COVERAGE_OUT="$PWD/server.json" node --require ./coverage-preload.cjs server.mjs --host 127.0.0.1 --port 4187 > "$2/server.log" 2>&1 &
 server=$!
 trap 'kill "$server" 2>/dev/null || true' EXIT
