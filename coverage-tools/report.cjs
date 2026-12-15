@@ -10,7 +10,7 @@ const {createCoverageMap} = require('istanbul-lib-coverage');
 const roots = ['src/app.ts','src/model.ts','server.mjs','scripts/build.mjs'];
 const input = ['package.json','index.html','styles.css','favicon.svg','app.json','LICENSE','tests/model.test.mjs'];
 const variable = '__patinaAuthoredCoverage__';
-const checkRows = ['hidden layer blocks paint','layer order changes and restores','blank study confirms and replaces','dirty replacement cancellation preserves project','keyboard tool shortcuts select actual tools','brush controls and grain change raster','eraser changes selected paint without flattening','reset view restores default yaw','roughness and metallic controls update','roughness and metallic PNGs decode to selected values',"layer controls honor both limits and preserve the restored layer count","focused controls keep shortcuts from switching the current tool","Save shortcut exports the current editable project","declining a project import keeps the current project","wrong-sized project image is rejected without replacing the project","real UV pointer stroke paints and erases","real sphere pointer stroke resumes after leaving its surface","orbit drag updates yaw while UV drag in orbit mode does not paint","sphere keyboard stamp exits orbit and paints","UV keyboard moves in both axes",'reload restores saved materials and blank study'];
+const checkRows = ['corrupt local draft recovers to the ceramic study','hidden layer blocks paint','layer order changes and restores','blank study confirms and replaces','dirty replacement cancellation preserves project','keyboard tool shortcuts select actual tools','brush controls and grain change raster','eraser changes selected paint without flattening','reset view restores default yaw','roughness and metallic controls update','roughness and metallic PNGs decode to selected values',"layer controls honor both limits and preserve the restored layer count","focused controls keep shortcuts from switching the current tool","Save shortcut exports the current editable project","declining a project import keeps the current project","wrong-sized project image is rejected without replacing the project","real UV pointer stroke paints and erases","real sphere pointer stroke resumes after leaving its surface","orbit drag updates yaw while UV drag in orbit mode does not paint","sphere keyboard stamp exits orbit and paints","UV keyboard moves in both axes",'canceling rename keeps the layer labels','keyboard undo restores the prior finish','keyboard redo reapplies the finish','failed autosave preserves the last saved project','oversized project does not replace the surface','failed canvas encoding does not initiate a download','pointer gestures outside the sphere do not paint','a hidden layer blocks a full pointer stroke','unhandled modified keys do not change the tool','missing pixel ratio uses one backing pixel per CSS pixel','late pointer and file events cannot interrupt import','confirmed sample load restores the ceramic study','reload restores saved materials and blank study'];
 const legacyRows=["Study renders with three texture layers","Keyboard painting changes texture","Undo restores raster pixels","Redo restores raster pixels","Add layer creates fourth layer","Opacity updates selected layer","Remove layer retains three layers","Metal preset sets material properties","Keyboard orbit changes preview","Keyboard orbit autosaves view","Project export embeds raster layers","Project import restores editable state","PNG map export produces image blob","Invalid import keeps current project","Rename updates the editable layer","Autosave restores the imported project and renamed layer after reload"];
 const [mode, first, second, third, fourth] = process.argv.slice(2);
 const planned = 'df1870850f50ca72065afff31bb7761f029754cb';
@@ -51,6 +51,7 @@ function stage(repo,out){
   const regression=read(path.join(repo,'tests/browser.html'));
   put(out,'tests/coverage-regression.html',addCoverageCapture(regression));
   put(out,'coverage-meta.json',JSON.stringify({checkout,maps}));
+  put(out,'preview-boundaries.mjs',read(path.join(__dirname,'preview-boundaries.mjs')));
   // Use only inside a disposable controlled loopback namespace. Separate files per process.
   put(out,'coverage-preload.cjs',String.raw`const fs=require('node:fs');
 const dest=process.env.PATINA_COVERAGE_OUT;
@@ -150,7 +151,9 @@ else if(mode==='report'){
   const existing=browser(read(third),true);
   const app=browser(read(second));
   A.ok(Object.hasOwn(server,'server.mjs')&&Object.hasOwn(build,'scripts/build.mjs')&&Object.hasOwn(model,'src/model.ts'));
-  const node=[model,server,build];
+  const preview=json(path.join(first,'server-defaults.json'));
+  A.ok(Object.hasOwn(preview,'server.mjs'));
+  const node=[model,server,build,preview];
   const perSuite={targeted:merge(maps,[...node,...app]).total,regression:merge(maps,[...node,...existing]).total};
   const result=merge(maps,[...node,...existing,...app]);
   const zeroHits=zeroHitBranches(maps,result.raw);
